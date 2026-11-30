@@ -18,3 +18,10 @@ Homestead.yaml
 npm-debug.log
 yarn-error.log
 
+
+# Personal data never belongs in the repo (the app keeps it in ~/Library/Application Support/Watch Later)
+*.sqlite
+*.sqlite-*
+watch-later-backup*.json
+watch-later-sync*.json
+watch-later-*.json
