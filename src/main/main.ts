@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeTheme, Notification, safeStorage, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, shell, Tray, type MenuItemConstructorOptions } from 'electron'
 import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { buildSnapshot, plural, extractVideoId, mergeLibrary, newCollection, newVideo, nextInQueue, normalizeUrl, parseLinkInput, parseSnapshot, sameSnapshot, videoKey, watchUrl, type Snapshot, type Tombs } from '../shared/library.ts'
@@ -13,7 +13,7 @@ import { AuthError, REDIRECT, YouTube } from './youtube.ts'
 const TEST = !!process.env.WL_DATA
 if (TEST) app.setPath('userData', process.env.WL_DATA!)
 const SCHEME = 'watchlater'
-let db: Db, yt: YouTube, win: BrowserWindow | null = null, quitting = false, ready = false
+let db: Db, yt: YouTube, win: BrowserWindow | null = null, panel: BrowserWindow | null = null, tray: Tray | null = null, quitting = false, ready = false
 const early: string[] = []
 const log = (m: string, x?: unknown) => console.log('[watch-later]', m, x ?? '')
 
@@ -55,7 +55,7 @@ function status(): Status {
     pending, syncing: syncing > 0, dir: app.getPath('userData'), glaze: glazeFound,
   }
 }
-function send(e: Push, except?: Electron.WebContents) { if (win && !win.isDestroyed() && win.webContents !== except) win.webContents.send('push', e) }
+function send(e: Push, except?: Electron.WebContents) { for (const w of [win, panel]) if (w && !w.isDestroyed() && w.webContents !== except) w.webContents.send('push', e) }
 const sendStatus = () => send({ t: 'status', status: status() })
 const toast = (text: string, bad = false) => send({ t: 'toast', text, bad })
 
@@ -395,6 +395,7 @@ function setPrefs(x: Partial<Prefs>) {
   if (p.onTop !== was.onTop) setOnTop(p.onTop)
   if (p.showChrome !== was.showChrome) setShowChrome(p.showChrome)
   if (p.autoSync !== was.autoSync) scheduleAutoSync()
+  if (p.menuBar !== was.menuBar) setTray(p.menuBar)
   // These two travel in the sync file.
   if (p.browser !== was.browser || p.openMode !== was.openMode) changed()
   send({ t: 'prefs', prefs: p })
@@ -413,7 +414,65 @@ function show() {
   win.on('focus', () => { if (fileCfg().path && !syncing) syncFile(false).catch(() => {}) })
   win.loadFile(join(__dirname, 'index.html'))
 }
-const menu = (a: string) => { show(); send({ t: 'menu', a }) }
+const menu = (a: string) => { show(); win?.webContents.send('push', { t: 'menu', a } satisfies Push) }
+
+// ── Menu bar: a small panel for saving links, like the Raycast command ────────
+const PW = 380, PH = 344
+let panelHidden = 0
+const prefsWeb = { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+function createPanel() {
+  // A panel-type window takes the keyboard without bringing the main window forward.
+  panel = new BrowserWindow({ width: PW, height: PH, show: false, frame: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, type: 'panel', transparent: true, vibrancy: 'popover', visualEffectState: 'active', roundedCorners: true, webPreferences: prefsWeb })
+  panel.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  panel.webContents.on('will-navigate', (e) => e.preventDefault())
+  panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  // Timed here rather than on 'hide', which macOS reports late.
+  panel.on('blur', () => { if (panel?.isVisible() && !TEST) { panelHidden = Date.now(); panel.hide() } })
+  panel.on('close', (e) => { if (!quitting) { e.preventDefault(); panel?.hide() } })
+  panel.loadFile(join(__dirname, 'index.html'), { hash: 'panel' })
+}
+function togglePanel() {
+  if (!panel || !tray) return
+  if (panel.isVisible()) { panel.hide(); return }
+  // Clicking the icon blurs the panel first; without this it would close and open again.
+  if (Date.now() - panelHidden < 250) return
+  const b = tray.getBounds(), area = (b.width ? screen.getDisplayMatching(b) : screen.getPrimaryDisplay()).workArea
+  const x = b.width ? b.x + b.width / 2 - PW / 2 : area.x + area.width - PW - 8
+  panel.setBounds({ x: Math.round(Math.max(area.x + 6, Math.min(x, area.x + area.width - PW - 6))), y: Math.round(area.y + 5), width: PW, height: PH })
+  panel.show(); panel.focus()
+  panel.webContents.send('push', { t: 'panel' } satisfies Push)
+}
+/** A play button in a rounded frame, drawn here so there is no image file; macOS tints it. */
+function trayIcon() {
+  const S = 36, b = Buffer.alloc(S * S * 4)
+  const clamp = (x: number) => Math.max(0, Math.min(1, x))
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const qx = Math.abs(x + 0.5 - 18) - 12, qy = Math.abs(y + 0.5 - 18) - 9, box = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - 4
+    // Triangle pointing right, centred.
+    const px = x + 0.5, py = y + 0.5, tri = Math.max(14 - px, (px - 14) * 0.53 + Math.abs(py - 18) * 0.85 - 5.2)
+    b[(y * S + x) * 4 + 3] = Math.round(255 * Math.max(clamp(1.6 - Math.abs(box)), clamp(0.5 - tri)))
+  }
+  const i = nativeImage.createFromBitmap(b, { width: S, height: S, scaleFactor: 2 })
+  i.setTemplateImage(true)
+  return i
+}
+function setTray(on: boolean) {
+  if (!on) { tray?.destroy(); tray = null; panel?.hide(); return }
+  if (tray) return
+  if (!panel) createPanel()
+  tray = new Tray(trayIcon())
+  tray.setToolTip('Watch Later')
+  if (TEST) (globalThis as any).wlTray = tray // lets the tests click it
+  const items = () => Menu.buildFromTemplate([
+    { label: 'Save a Link…', click: togglePanel },
+    { label: 'Play Copied Link', accelerator: shortcutOk.clipboard ? shortcuts().clipboard : undefined, click: () => actions.clipboard() },
+    { type: 'separator' }, { label: 'Open Watch Later', click: show }, { label: 'Settings…', click: () => menu('settings') },
+    { type: 'separator' }, { label: 'Hide Menu Bar Icon', click: () => setPrefs({ menuBar: false }) }, { label: 'Quit Watch Later', click: () => app.quit() },
+  ])
+  tray.setIgnoreDoubleClickEvents(true)
+  tray.on('click', (e) => (e.ctrlKey ? tray!.popUpContextMenu(items()) : togglePanel()))
+  tray.on('right-click', () => tray!.popUpContextMenu(items()))
+}
 function buildMenu() {
   const go = (label: string, accelerator: string, a: string): MenuItemConstructorOptions => ({ label, accelerator, click: () => menu(a) })
   Menu.setApplicationMenu(Menu.buildFromTemplate([
@@ -515,9 +574,13 @@ const handlers: Handlers = {
   // The extension stays in the project folder the app was built from.
   'raycast.reveal': () => shell.showItemInFolder(join(process.env.WL_SOURCE || app.getAppPath(), 'raycast-extension', 'package.json')),
   'app.reveal': () => shell.openPath(app.getPath('userData')).then(() => {}),
+  'panel.close': () => { panel?.hide() },
+  'panel.clip': async () => { const t = (await clipboard.readText().catch(() => '')).trim(); return /^https?:\/\/\S+$/i.test(t) || /^https?:\/\/\S+(\s+[#~]\S+)*$/i.test(t) ? t : '' },
+  'app.show': (_, id) => { panel?.hide(); show(); if (typeof id === 'string') win?.webContents.send('push', { t: 'edit', id } satisfies Push) },
 }
 ipcMain.handle('rpc', async (e, m: keyof Rpc, args: unknown[]) => {
-  if (!win || e.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(handlers, m)) return { ok: false, error: 'Not allowed' }
+  const ours = [win, panel].some((w) => w && !w.isDestroyed() && e.senderFrame === w.webContents.mainFrame)
+  if (!ours || !Object.hasOwn(handlers, m)) return { ok: false, error: 'Not allowed' }
   try { return { ok: true, value: await (handlers[m] as any)(e, ...(Array.isArray(args) ? args : [])) } } catch (err: any) { return { ok: false, error: String(err?.message ?? err) } }
 })
 
@@ -541,7 +604,7 @@ else {
     initPlayer({ ended: onEnded, unfinished: onUnfinished, log })
     nativeTheme.themeSource = prefs().theme
     if (!TEST && !app.isDefaultProtocolClient(SCHEME)) app.setAsDefaultProtocolClient(SCHEME)
-    buildMenu(); registerShortcuts(); show()
+    buildMenu(); registerShortcuts(); show(); setTray(prefs().menuBar)
     ready = true
     for (const l of early.splice(0)) addFromLink(l)
     glazeFound = !TEST || !!process.env.WL_GLAZE_WEBKIT ? !!locate() : false

@@ -23,6 +23,12 @@ Paste a link into the bar at the top. `https://… #tag ~collection` tags it and
 
 Also: `watchlater://add?url=…&tags=a,b&collections=c` from anywhere, and the Raycast command in `raycast-extension/` (run `npm install` there, then `npx ray develop` once).
 
+## Menu bar
+
+Click the play icon in the menu bar to save a link from anywhere, the same way as the Raycast command: `link #tag ~collection`, with suggestions as you type. A link you have copied is filled in when the panel opens, so it is often just a click and Return. The panel closes itself once the link is saved. Links with no title open in the main window so you can name them. It also lists the last few links you saved; click one to watch it.
+
+Right-click the icon for Play Copied Link, Open Watch Later, Settings and Quit. Settings > General turns the icon off.
+
 ## Watching
 
 Click a video to open it in your browser or in the floating window (toolbar switch). Opening marks it watched. Double-click a video to keep it in To Keep. In the floating window:

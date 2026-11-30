@@ -23,6 +23,7 @@ function General() {
   const p = useStore((s) => s.prefs), [browsers, setB] = useState<Browser[]>([])
   useEffect(() => { getBrowsers().then(setB) }, [])
   return <>
+    <label className="inline"><input type="checkbox" checked={p.menuBar} onChange={(e) => setPrefs({ menuBar: e.target.checked })} /> Show Watch Later in the menu bar, for saving links from anywhere</label>
     <label>Appearance<select value={p.theme} onChange={(e) => setPrefs({ theme: e.target.value as 'system' })}><option value="system">Match the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
     <label>Open links in<select value={p.browser} onChange={(e) => setPrefs({ browser: e.target.value })}><option value="">System default browser</option>{browsers.map((b) => <option key={b.path} value={b.path}>{b.name}</option>)}{p.browser && !browsers.some((b) => b.path === p.browser) && <option value={p.browser}>{p.browser.split('/').pop()?.replace(/\.app$/, '')}</option>}</select></label>
     <label>Clicking a video opens it in<select value={p.openMode} onChange={(e) => setPrefs({ openMode: e.target.value as 'browser' })}><option value="browser">The browser above</option><option value="player">The floating window</option></select></label>

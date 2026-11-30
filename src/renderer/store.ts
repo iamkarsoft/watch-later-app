@@ -80,6 +80,7 @@ export function boot() {
     else if (e.t === 'status') set({ status: e.status })
     else if (e.t === 'toast') toast(e.text, { bad: e.bad })
     else if (e.t === 'edit') set({ dialog: { t: 'edit', id: e.id } })
+    else if (e.t === 'panel') menuHandlers.panel?.()
     else if (e.t === 'menu') { if (e.a.startsWith('go:')) go({ t: 'status', s: e.a.slice(3) as StatusView }); else menuHandlers[e.a]?.() }
   })
   return reload().catch(fail)

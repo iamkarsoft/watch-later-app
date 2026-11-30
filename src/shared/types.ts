@@ -42,6 +42,8 @@ export type CollectionSort = 'manual' | SortMode
 export type OpenMode = 'browser' | 'player'
 export interface Prefs {
   theme: 'system' | 'light' | 'dark'
+  /** Show the Watch Later icon in the menu bar. */
+  menuBar: boolean
   /** App bundle path, or '' for the system default. */
   browser: string
   openMode: OpenMode
@@ -54,7 +56,7 @@ export interface Prefs {
   autoSync: number
   sort: SortMode
 }
-export const DEFAULT_PREFS: Prefs = { theme: 'system', browser: '', openMode: 'browser', speed: 1, autoplay: false, showChrome: false, onTop: true, autoSync: 0, sort: 'newest' }
+export const DEFAULT_PREFS: Prefs = { theme: 'system', menuBar: true, browser: '', openMode: 'browser', speed: 1, autoplay: false, showChrome: false, onTop: true, autoSync: 0, sort: 'newest' }
 export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
 export const AUTO_SYNC = [0, 5, 15, 30, 60]
 
@@ -117,6 +119,11 @@ export interface Rpc {
   'shortcut.set': (k: ShortcutKey, accel: string) => boolean
   'raycast.reveal': () => void
   'app.reveal': () => void
+  'panel.close': () => void
+  /** The copied text, when it is a web link. */
+  'panel.clip': () => string
+  /** Shows the main window, editing a video when given one. */
+  'app.show': (editId?: string) => void
 }
 export type Push =
   | { t: 'ops'; ops: Op[] }
@@ -126,3 +133,4 @@ export type Push =
   | { t: 'toast'; text: string; bad?: boolean }
   | { t: 'edit'; id: string }
   | { t: 'menu'; a: string }
+  | { t: 'panel' }

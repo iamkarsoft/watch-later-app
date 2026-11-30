@@ -70,6 +70,8 @@ const syncFile = dir + '/sync.json', importFile = dir + '/import.json'
 const launch = () => _electron.launch({ ...(bin ? { executablePath: bin, args: [] } : { args: ['.'] }), env: { ...process.env, WL_DATA: dir + '/ud', WL_YT_API: base + '/yt', WL_GITHUB_API: base + '/gh', WL_GH: dir + '/gh', WL_GLAZE_WEBKIT: dir + '/webkit', WL_GLAZE_SUPPORT: dir + '/support', WL_SYNC_FILE: syncFile, WL_EXPORT_DIR: dir, WL_IMPORT_FILE: importFile } })
 const mainWin = async (a) => { for (let i = 0; i < 80; i++) { const x = a.windows().find((y) => y.url().endsWith('index.html')); if (x) return x; await new Promise((r) => setTimeout(r, 100)) } throw new Error('no main window') }
 let app = await launch(), w = await mainWin(app)
+// The test uses the clipboard; whatever was on it goes back afterwards.
+const savedClip = await app.evaluate(async ({ clipboard }) => clipboard.readText())
 const errs = [], watch = () => { w.on('pageerror', (e) => errs.push(String(e))); w.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()) }); w.setDefaultTimeout(8000) }
 watch()
 const exact = (t) => new RegExp('^' + t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '›?$')
@@ -154,6 +156,20 @@ try {
   await app.evaluate(({ app }, u) => app.emit('open-url', { preventDefault() {} }, `watchlater://add?url=${encodeURIComponent(u)}&tags=from%20raycast&collections=Tonight`), page('six'))
   await toastSays('Saved “Video six”'); v = await byTitle('Video six'); assert.deepEqual(v.tags, ['from-raycast']); assert.ok((await lib()).collections.find((c) => c.name === 'Tonight').videoIds.includes(v.id))
 
+  step('menu bar panel: copied link, #tag ~collection, closes after saving')
+  const panelVisible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('#panel')).isVisible())
+  assert.equal(await panelVisible(), false)
+  await app.evaluate(({ clipboard }, u) => clipboard.writeText(u), page('ten'))
+  await app.evaluate(() => globalThis.wlTray.emit('click', {})); await w.waitForTimeout(300); assert.equal(await panelVisible(), true)
+  const pw2 = app.windows().find((x) => x.url().endsWith('#panel')); pw2.setDefaultTimeout(8000); pw2.on('pageerror', (e) => errs.push('panel ' + e)); pw2.on('console', (m) => { if (m.type() === 'error') errs.push('panel ' + m.text()) })
+  await pw2.waitForFunction((u) => document.querySelector('input[aria-label="Add a link"]')?.value === u, page('ten'))
+  await pw2.getByLabel('Add a link').press('End'); await pw2.keyboard.type(' #tv ~Ton'); await pw2.locator('.suggest button', { hasText: 'Tonight' }).click(); await pw2.getByLabel('Add a link').press('Enter')
+  await pw2.locator('.toast', { hasText: 'Saved “Video ten”' }).waitFor(); await pw2.locator('.precent button', { hasText: 'Video ten' }).waitFor(); await pw2.screenshot({ path: dir + '/5-panel.png' })
+  v = await byTitle('Video ten'); assert.deepEqual(v.tags, ['tv']); assert.ok((await lib()).collections.find((c) => c.name === 'Tonight').videoIds.includes(v.id)); await row('Video ten').waitFor()
+  await w.waitForTimeout(1700); assert.equal(await panelVisible(), false, 'panel closes after saving')
+  await app.evaluate(() => globalThis.wlTray.emit('click', {})); await w.waitForTimeout(300); await pw2.getByLabel('Add a link').fill(page('untitled-2')); await pw2.getByLabel('Add a link').press('Enter')
+  await w.getByRole('dialog', { name: 'Edit Video' }).waitFor(); assert.equal(await panelVisible(), false, 'no title: the main window opens the editor'); await w.getByRole('button', { name: 'Cancel' }).click()
+
   step('file sync: write, read changes from another Mac, deletions')
   await menu('settings'); await w.getByRole('tab', { name: 'Sync' }).click(); await w.getByRole('button', { name: 'New File…' }).click(); await toastSays('Sync file created'); await w.getByRole('button', { name: 'Done' }).click()
   let f = JSON.parse(readFileSync(syncFile, 'utf8')); assert.equal(f.app, 'watch-later'); assert.equal(f.videos.length, (await lib()).videos.length)
@@ -198,4 +214,4 @@ try {
   assert.equal(JSON.stringify(await lib()), snap); assert.ok(existsSync(dir + '/ud/backups'))
   assert.deepEqual(errs, []); console.log('E2E OK')
 } catch (e) { await shot('fail').catch(() => {}); console.log('FAILED', e.message.slice(0, 1200), '\n', e.stack?.split('\n').find((l) => l.includes('e2e.mjs')), errs.slice(0, 5)); process.exitCode = 1 }
-finally { await app.evaluate(({ app }) => app.exit(0)).catch(() => {}); srv.close() }
+finally { await app.evaluate(({ clipboard }, t) => clipboard.writeText(t), savedClip).catch(() => {}); await app.evaluate(({ app }) => app.exit(0)).catch(() => {}); srv.close() }

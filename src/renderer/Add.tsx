@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { allTags, cleanTag, tokenAt } from '../shared/library.ts'
 import type { Collection } from '../shared/types.ts'
 import { call, createCollection, fail, patchVideo, renameCollection, setInCollection, toast, useStore } from './store.ts'
@@ -13,10 +13,22 @@ function useSuggest(value: string, cursor: number, exclude: string[] = []) {
   return { tok, items: pool.filter((x) => x.toLowerCase().startsWith(tok.query) && !exclude.includes(x) && x.toLowerCase() !== tok.query).slice(0, 6) }
 }
 
-export function AddBar({ into, tag }: { into?: string; tag?: string }) {
+/** `panel` is the menu bar version: it takes a copied link when it opens and closes after saving. */
+export function AddBar({ into, tag, panel }: { into?: string; tag?: string; panel?: boolean }) {
   const [text, setText] = useState(''), [cursor, setCursor] = useState(0), [busy, setBusy] = useState(false), [hi, setHi] = useState(0), [hide, setHide] = useState(false)
-  const ref = useRef<HTMLInputElement>(null), caret = useRef<number | null>(null), s = useSuggest(text, cursor), shown = hide ? [] : s.items
+  const ref = useRef<HTMLInputElement>(null), caret = useRef<number | null>(null), filled = useRef(''), s = useSuggest(text, cursor), shown = hide ? [] : s.items
   // Puts the caret after a picked suggestion as soon as the new text is in place.
+  useEffect(() => {
+    if (!panel) return
+    // A link filled in earlier and left as it was gives way to the newly copied one.
+    const fill = (e: Event) => {
+      const t = (e as CustomEvent<string>).detail, now = ref.current?.value ?? ''
+      if (t && (!now || now === filled.current)) { filled.current = t; caret.current = t.length; setText(t); setCursor(t.length) }
+      ref.current?.focus()
+    }
+    addEventListener('wl-prefill', fill)
+    return () => removeEventListener('wl-prefill', fill)
+  }, [panel])
   useLayoutEffect(() => { if (caret.current !== null) { ref.current?.setSelectionRange(caret.current, caret.current); caret.current = null } }, [text])
   const pick = (x: string) => {
     if (!s.tok) return
@@ -32,18 +44,20 @@ export function AddBar({ into, tag }: { into?: string; tag?: string }) {
       setText('')
       if (r.status === 'duplicate') toast(into ? 'Already saved. It’s in this collection now.' : 'Already in your list')
       else if (r.status === 'added') toast(`Saved “${r.video.title}”`)
+      else if (panel) { call('app.show', r.video.id).catch(fail); return }
       else { toast('Saved. Add a title.'); useStore.setState({ dialog: { t: 'edit', id: r.video.id } }) }
+      if (panel) setTimeout(() => { if (!ref.current?.value) call('panel.close').catch(() => {}) }, 1400)
     } catch (e) { fail(e) } finally { setBusy(false) }
   }
   return <form className="add" onSubmit={(e) => { e.preventDefault(); submit() }}>
     <div className="addrow"><Icon n="link" s={15} />
-      <input ref={ref} aria-label="Add a link" placeholder={`Paste a link to save it${into ? ' here' : ''}   #tag  ~collection`} value={text} disabled={busy} spellCheck={false}
+      <input ref={ref} aria-label="Add a link" autoFocus={panel} placeholder={panel ? 'Link  #tag  ~collection' : `Paste a link to save it${into ? ' here' : ''}   #tag  ~collection`} value={text} disabled={busy} spellCheck={false}
         onChange={(e) => { setText(e.target.value); setCursor(e.target.selectionStart ?? 0); setHi(0); setHide(false) }}
         onSelect={(e) => setCursor(e.currentTarget.selectionStart ?? 0)}
         onKeyDown={(e) => {
           if (shown.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); setHi((h) => (h + (e.key === 'ArrowDown' ? 1 : shown.length - 1)) % shown.length) }
           else if (shown.length && (e.key === 'Tab' || e.key === 'Enter')) { e.preventDefault(); pick(shown[hi]) }
-          else if (e.key === 'Escape') { e.stopPropagation(); if (shown.length) setHide(true); else { setText(''); e.currentTarget.blur() } }
+          else if (e.key === 'Escape') { e.stopPropagation(); if (shown.length) setHide(true); else if (panel) call('panel.close').catch(() => {}); else { setText(''); e.currentTarget.blur() } }
         }} />
       {busy ? <span className="spin"><Icon n="refresh" s={14} /></span> : <button type="submit" className="primary" disabled={!text.trim()}><Icon n="plus" s={13} />Add</button>}
     </div>
