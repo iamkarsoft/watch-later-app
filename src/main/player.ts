@@ -5,7 +5,7 @@ import { BrowserWindow, session, shell } from 'electron'
  * sign-in and Premium all work. YouTube's page around the video is hidden unless comments are on.
  * Its cookies live in their own persistent session, apart from the app.
  */
-type Events = { ended(url: string): void; unfinished(url: string, position: number): void; log(msg: string, x?: unknown): void }
+type Events = { ended(url: string): void; unfinished(url: string, position: number): void; log(msg: string, x?: unknown): void; signedIn(v: boolean): void }
 let win: BrowserWindow | null = null, ev: Events
 let speed = 1, autoplay = false, showChrome = false, onTop = true
 let chromeKey: string | null = null, staleLike: string | null = null
@@ -21,13 +21,49 @@ function playerSession() {
   if (!sessionReady) {
     sessionReady = true
     s.setUserAgent(CHROME_UA)
-    s.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, (d, cb) => cb({ requestHeaders: { ...d.requestHeaders, 'User-Agent': SIGNIN_UA } }))
+    // Firefox sends no client hints; Chromium's would give the real browser away.
+    s.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, (d, cb) => {
+      const h: Record<string, string> = {}
+      for (const [k, v] of Object.entries(d.requestHeaders)) if (!/^sec-ch-ua/i.test(k)) h[k] = v
+      cb({ requestHeaders: { ...h, 'User-Agent': SIGNIN_UA } })
+    })
+    s.cookies.on('changed', (_e, c) => { if (c.name === 'SID' && /(^|\.)youtube\.com$/.test(c.domain ?? '')) void checkSignedIn() })
     s.setPermissionRequestHandler((_w, p, cb) => cb(p === 'fullscreen' || p === 'media'))
   }
   return s
 }
 
-export function initPlayer(e: Events) { ev = e }
+export function initPlayer(e: Events) { ev = e; void checkSignedIn() }
+
+let signedIn = false
+async function checkSignedIn() {
+  const now = (await playerSession().cookies.get({ url: 'https://www.youtube.com', name: 'SID' }).catch(() => [])).length > 0
+  if (now !== signedIn) { signedIn = now; ev.signedIn(now) }
+  return now
+}
+export const playerSignedIn = () => signedIn
+
+const SIGNIN_URL = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=' + encodeURIComponent('https://www.youtube.com/signin?action_handle_signin=true&app=desktop&next=%2F')
+/**
+ * Signs in to YouTube inside the floating player. This is a web sign-in, apart from the app's
+ * auto-like connection, and it stays until signed out. The window closes once YouTube has the account.
+ */
+export function signInPlayer() {
+  if (win && !win.isDestroyed()) win.destroy()
+  const w = new BrowserWindow({ width: 520, height: 720, title: 'Sign in to YouTube', webPreferences: { session: playerSession(), contextIsolation: true, sandbox: true } })
+  // The page's own JavaScript must report the same browser as the headers.
+  w.webContents.setUserAgent(SIGNIN_UA)
+  w.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https?:/.test(u)) void w.loadURL(u); return { action: 'deny' } })
+  w.webContents.on('did-navigate', async (_e, u) => {
+    if (isYT(u) && !u.includes('/signin') && await checkSignedIn() && !w.isDestroyed()) w.destroy()
+  })
+  void w.loadURL(SIGNIN_URL).catch((e) => { if (!String(e?.message).includes('ERR_ABORTED')) ev.log('Sign-in page could not load', String(e?.message ?? e)) })
+}
+export async function signOutPlayer() {
+  if (win && !win.isDestroyed()) win.destroy()
+  await playerSession().clearStorageData({ storages: ['cookies', 'localstorage', 'indexdb', 'serviceworkers', 'cachestorage'] })
+  await checkSignedIn()
+}
 const isYT = (raw: string) => { try { return ['youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(new URL(raw).hostname.replace(/^www\./, '')) } catch { return false } }
 function key(raw: string) { try { const u = new URL(raw), v = u.pathname === '/watch' ? u.searchParams.get('v') : null; return v ?? u.origin + u.pathname } catch { return raw } }
 function currentVideoId(w: BrowserWindow) { try { const u = new URL(w.webContents.getURL()); return u.pathname === '/watch' ? u.searchParams.get('v') : null } catch { return null } }

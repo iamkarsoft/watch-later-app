@@ -66,7 +66,7 @@ export const SHORTCUT_DEFAULTS: Record<ShortcutKey, string> = { clipboard: 'Comm
 export interface Status {
   file: { path: string; lastAt: number; bytes: number; error: string }
   gh: { cli: boolean; auth: 'gh' | 'token'; login: string; owner: string; repo: string; sync: boolean; lastSyncAt: number; lastBackupAt: number; url: string; error: string; busy: boolean }
-  yt: { clientId: string; hasSecret: boolean; connected: boolean; channel: string; hasApiKey: boolean; redirect: string }
+  yt: { clientId: string; hasSecret: boolean; connected: boolean; channel: string; hasApiKey: boolean; redirect: string; playerSignedIn: boolean }
   shortcuts: Record<ShortcutKey, { accel: string; ok: boolean }>
   /** Local changes not yet written to the sync file. */
   pending: boolean
@@ -116,6 +116,9 @@ export interface Rpc {
   'yt.set': (x: { clientId?: string; clientSecret?: string; apiKey?: string }) => void
   'yt.connect': () => void
   'yt.disconnect': () => void
+  /** Opens Google sign-in for the floating player's own web session. */
+  'player.signin': () => void
+  'player.signout': () => void
   'shortcut.set': (k: ShortcutKey, accel: string) => boolean
   'raycast.reveal': () => void
   'app.reveal': () => void

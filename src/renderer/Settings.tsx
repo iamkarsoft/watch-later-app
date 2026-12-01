@@ -128,6 +128,12 @@ function YouTubeTab() {
           try { await call('yt.set', { clientId: id, ...(secret.trim() ? { clientSecret: secret } : {}) }); setSecret(''); toast('Finish signing in in your browser'); await call('yt.connect'); toast('YouTube connected') } catch (e) { fail(e) } finally { setBusy(false) }
         }}>{busy ? 'Waiting for Google…' : 'Connect…'}</button>}</div>
     </section>
+    <section>
+      <h3>Floating window</h3>
+      <p className="muted">The floating window is its own small browser, so it needs its own YouTube sign-in for Premium, your history and likes on the page. Connecting auto-like above does not sign it in.</p>
+      <div className="box"><span><b>{y.playerSignedIn ? 'Signed in to YouTube' : 'Not signed in'}</b><small className="muted">{y.playerSignedIn ? 'Videos in the floating window play on your account.' : 'Videos play as a guest.'}</small></span>
+        {y.playerSignedIn ? <button onClick={() => call('player.signout').catch(fail)}>Sign Out</button> : <button className="primary" onClick={() => call('player.signin').catch(fail)}>Sign In…</button>}</div>
+    </section>
   </>
 }
 

@@ -7,7 +7,7 @@ import { Db } from './db.ts'
 import { GhError, GitHub, ghPath, ghToken } from './github.ts'
 import { locate, readGlaze } from './glaze.ts'
 import { fetchChannel, fetchChannelVideos, fetchMeta, fetchPlaylist, fetchPublishedDates, listBrowsers, openInBrowser } from './net.ts'
-import { bringToFront, initPlayer, openPlayer, refreshAfterLike, setOnTop, setShowChrome, setSpeed } from './player.ts'
+import { bringToFront, initPlayer, openPlayer, playerSignedIn, refreshAfterLike, setOnTop, setShowChrome, setSpeed, signInPlayer, signOutPlayer } from './player.ts'
 import { AuthError, REDIRECT, YouTube } from './youtube.ts'
 
 const TEST = !!process.env.WL_DATA
@@ -50,7 +50,7 @@ function status(): Status {
   return {
     file: { path: f.path, lastAt: f.lastAt, bytes: fileBytes, error: f.error },
     gh: { cli: !!ghPath(), auth: g.auth, login: g.login, owner: g.owner, repo: g.repo, sync: g.sync, lastSyncAt: g.lastSyncAt, lastBackupAt: g.lastBackupAt, url: g.url, error: g.error, busy: ghBusy },
-    yt: { clientId: db.kv('yt.clientId') ?? '', hasSecret: !!secret('ytSecret'), connected: yt.connected(), channel: ytChannel, hasApiKey: !!secret('apiKey'), redirect: REDIRECT },
+    yt: { clientId: db.kv('yt.clientId') ?? '', hasSecret: !!secret('ytSecret'), connected: yt.connected(), channel: ytChannel, hasApiKey: !!secret('apiKey'), redirect: REDIRECT, playerSignedIn: playerSignedIn() },
     shortcuts: Object.fromEntries((Object.keys(SHORTCUT_DEFAULTS) as ShortcutKey[]).map((k) => [k, { accel: s[k], ok: shortcutOk[k] }])) as Status['shortcuts'],
     pending, syncing: syncing > 0, dir: app.getPath('userData'), glaze: glazeFound,
   }
@@ -570,6 +570,8 @@ const handlers: Handlers = {
   },
   'yt.connect': async () => { await yt.connect(); ytChannel = (await yt.check()).channel; sendStatus() },
   'yt.disconnect': () => { yt.disconnect(); ytChannel = ''; sendStatus() },
+  'player.signin': () => { signInPlayer() },
+  'player.signout': async () => { await signOutPlayer(); sendStatus() },
   'shortcut.set': (_, k, accel) => { if (!(k in actions)) throw new Error('Unknown shortcut'); return setShortcut(k, str(accel)) },
   // The extension stays in the project folder the app was built from.
   'raycast.reveal': () => shell.showItemInFolder(join(process.env.WL_SOURCE || app.getAppPath(), 'raycast-extension', 'package.json')),
@@ -601,7 +603,7 @@ else {
       refresh: () => secret('ytRefresh') || null,
       setRefresh: (t) => setSecret('ytRefresh', t),
     })
-    initPlayer({ ended: onEnded, unfinished: onUnfinished, log })
+    initPlayer({ ended: onEnded, unfinished: onUnfinished, log, signedIn: (v) => { if (ready) { sendStatus(); if (v) toast('Signed in to YouTube in the floating window') } } })
     nativeTheme.themeSource = prefs().theme
     if (!TEST && !app.isDefaultProtocolClient(SCHEME)) app.setAsDefaultProtocolClient(SCHEME)
     buildMenu(); registerShortcuts(); show(); setTray(prefs().menuBar)
