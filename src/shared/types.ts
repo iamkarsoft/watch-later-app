@@ -76,7 +76,7 @@ export interface Status {
 }
 
 export interface Meta { title: string | null; author: string | null; videoId: string | null; thumbnail: string | null; publishedAt: number | null }
-export type AddResult = { status: 'invalid' } | { status: 'duplicate'; id: string } | { status: 'added' | 'needs-title'; video: Video }
+export type AddResult = { status: 'invalid' } | { status: 'duplicate'; video: Video; /** Collections it was just filed into, and whether new #tags were added. */ filed: string[]; tagged: boolean } | { status: 'added' | 'needs-title'; video: Video }
 /** Something that can be opened: a saved video, or a video in a followed channel. */
 export type Ref = { k: 'v'; id: string } | { k: 's'; sub: string; vid: string }
 export type OpenHow = 'default' | 'player' | { browser: string | null }
@@ -94,7 +94,8 @@ export interface Rpc {
   copy: (text: string) => void
   /** Opens a web page in the chosen browser. */
   'url.open': (url: string) => void
-  'playlist.add': (url: string) => Collection
+  /** `existed` when that playlist was already added; it is returned as it is. */
+  'playlist.add': (url: string) => { collection: Collection; existed: boolean }
   'channel.add': (url: string) => Subscription
   'channel.refresh': (id: string) => number
   'channel.more': (id: string) => number

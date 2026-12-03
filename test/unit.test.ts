@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildSnapshot, dateLabel, extractVideoId, groupRuns, mergeLibrary, newVideo, nextInQueue, normalizeUrl, parseLinkInput, parseSnapshot, sameSnapshot, sinkWatched, sortVideos, tokenAt, videoKey } from '../src/shared/library.ts'
+import { buildSnapshot, dateLabel, extractVideoId, groupRuns, mergeLibrary, newVideo, nextInQueue, normalizeUrl, parseLinkInput, parseSnapshot, sameSnapshot, sinkWatched, sortVideos, tokenAt, videoKey, linkKey, playlistId, duplicateMessage } from '../src/shared/library.ts'
 import { acceleratorFrom, formatAccelerator } from '../src/shared/keys.ts'
 import { channelParams, parseHtml } from '../src/main/net.ts'
 import type { Collection, Library, Subscription, Video } from '../src/shared/types.ts'
@@ -109,4 +109,25 @@ test('shortcuts', () => {
   assert.equal(formatAccelerator('CommandOrControl+Shift+P'), '⇧⌘P')
   assert.equal(formatAccelerator('CommandOrControl+Control+Alt+Shift+Y'), '⌃⌥⇧⌘Y')
   assert.equal(formatAccelerator('Control+Space'), '⌃Space')
+})
+
+test('the same link written differently is one link', () => {
+  const same = (a: string, b: string) => assert.equal(linkKey(a), linkKey(b), `${a} = ${b}`)
+  same('https://youtu.be/abc?si=x', 'https://www.youtube.com/watch?v=abc&t=30')
+  same('https://www.youtube.com/shorts/abc', 'https://m.youtube.com/watch?v=abc&list=PL1')
+  same('https://www.example.com/post/', 'https://example.com/post?utm_source=mail&fbclid=1#top')
+  same('https://example.com/a?b=2&a=1', 'https://example.com/a?a=1&b=2')
+  assert.notEqual(linkKey('https://example.com/item?id=1'), linkKey('https://example.com/item?id=2'))
+  assert.equal(playlistId('https://youtu.be/p1?list=PL1&si=a'), 'PL1')
+  assert.equal(playlistId('https://example.com/?list=PL1'), null)
+  const v = vid('x', { title: 'Talk' })
+  assert.equal(duplicateMessage({ video: v, filed: [], tagged: false }), 'Video already added: “Talk”')
+  assert.equal(duplicateMessage({ video: v, filed: ['Course'], tagged: true }), 'Video already added: “Talk”. Added to Course. New tags added.')
+})
+
+test('sync folds the same link saved differently on two Macs into one', () => {
+  const a = vid('a', { url: 'https://youtu.be/abc?si=1', updatedAt: 2000 }), b = vid('b', { url: 'https://www.youtube.com/watch?v=abc', updatedAt: 3000 })
+  const m = mergeLibrary(lib([a], [col('c', ['a'])]), none, { videos: [b], collections: [] })
+  assert.deepEqual(m.lib.videos.map((v) => v.id), ['b'])
+  assert.deepEqual(m.lib.collections[0].videoIds, ['b'], 'the collection follows the kept copy')
 })

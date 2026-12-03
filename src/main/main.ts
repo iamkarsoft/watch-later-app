@@ -1,7 +1,7 @@
 import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, safeStorage, screen, shell, Tray, type MenuItemConstructorOptions } from 'electron'
 import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
-import { buildSnapshot, plural, extractVideoId, mergeLibrary, newCollection, newVideo, nextInQueue, normalizeUrl, parseLinkInput, parseSnapshot, sameSnapshot, videoKey, watchUrl, type Snapshot, type Tombs } from '../shared/library.ts'
+import { buildSnapshot, plural, extractVideoId, mergeLibrary, newCollection, newVideo, nextInQueue, normalizeUrl, parseLinkInput, parseSnapshot, sameSnapshot, videoKey, watchUrl, linkKey, playlistId, duplicateMessage, type Snapshot, type Tombs } from '../shared/library.ts'
 import { AUTO_SYNC, DEFAULT_PREFS, SHORTCUT_DEFAULTS, SPEEDS, type AddResult, type Collection, type Library, type Op, type Prefs, type Push, type Ref, type Rpc, type ShortcutKey, type Status, type Subscription, type SubVideo, type Video } from '../shared/types.ts'
 import { Db } from './db.ts'
 import { GhError, GitHub, ghPath, ghToken } from './github.ts'
@@ -70,9 +70,10 @@ const touch = (v: Video, x: Partial<Video>): Video => ({ ...v, ...x, updatedAt: 
 function lib(): Library { return db.load() }
 
 // ── Adding ────────────────────────────────────────────────────────────────
+/** The saved video for a link, however the link is written (youtu.be, ?si=…, a timestamp). */
 function findVideo(url: string): Video | null {
-  const k = videoKey(url)
-  return db.all('video').find((v) => v.url === url || videoKey(v.url) === k) ?? null
+  const k = linkKey(url)
+  return db.all('video').find((v) => v.url === url || linkKey(v.url) === k) ?? null
 }
 /** A collection by name, any case, or a new one (saved by the caller). */
 function collectionNamed(name: string): Collection {
@@ -83,23 +84,31 @@ function collectionNamed(name: string): Collection {
 async function add(text: string, into?: string): Promise<AddResult> {
   const p = parseLinkInput(text), url = normalizeUrl(p.url)
   if (!url) return { status: 'invalid' }
-  const dup = db.all('video').find((v) => v.url === url), target = into ? db.get('collection', into) : null
-  if (dup) {
-    if (target && !target.videoIds.includes(dup.id)) commit([{ kind: 'collection', put: [{ ...target, videoIds: [...target.videoIds, dup.id], updatedAt: Date.now() }] }])
-    return { status: 'duplicate', id: dup.id }
-  }
+  const dup = findVideo(url)
+  if (dup) return addAgain(dup, p, into)
   const m = await fetchMeta(url)
   // It may have been saved while the details were loading.
-  const again = db.all('video').find((v) => v.url === url)
-  if (again) return { status: 'duplicate', id: again.id }
+  const again = findVideo(url)
+  if (again) return addAgain(again, p, into)
   const v = newVideo({ url, videoId: m.videoId, title: m.title ?? '', author: m.author, thumbnail: m.thumbnail, tags: p.tags, publishedAt: m.publishedAt })
-  const cols = new Map<string, Collection>()
-  for (const c of [...(target ? [target] : []), ...p.collections.map(collectionNamed)]) {
-    const cur = cols.get(c.id) ?? c
-    if (!cur.videoIds.includes(v.id)) cols.set(c.id, { ...cur, videoIds: [...cur.videoIds, v.id], updatedAt: Date.now() })
-  }
-  commit([{ kind: 'video', put: [v] }, { kind: 'collection', put: [...cols.values()] }])
+  commit([{ kind: 'video', put: [v] }, { kind: 'collection', put: fileInto(v.id, into, p.collections) }])
   return { status: m.title ? 'added' : 'needs-title', video: v }
+}
+/** The collections (the one being viewed, plus any ~named) that don't hold the video yet, with it added. */
+function fileInto(id: string, into: string | undefined, names: string[]): Collection[] {
+  const target = into ? db.get('collection', into) : null, cols = new Map<string, Collection>()
+  for (const c of [...(target ? [target] : []), ...names.map(collectionNamed)]) {
+    const cur = cols.get(c.id) ?? c
+    if (!cur.videoIds.includes(id)) cols.set(c.id, { ...cur, videoIds: [...cur.videoIds, id], updatedAt: Date.now() })
+  }
+  return [...cols.values()]
+}
+/** A link that is already saved is never saved twice; any new #tags and ~collections still apply to it. */
+function addAgain(v: Video, p: { tags: string[]; collections: string[] }, into?: string): AddResult {
+  const tags = p.tags.filter((t) => !v.tags.includes(t)), cols = fileInto(v.id, into, p.collections)
+  const video = tags.length ? touch(v, { tags: [...v.tags, ...tags] }) : v
+  if (tags.length || cols.length) commit([{ kind: 'video', put: tags.length ? [video] : [] }, { kind: 'collection', put: cols }])
+  return { status: 'duplicate', video, filed: cols.map((c) => c.name), tagged: tags.length > 0 }
 }
 async function addFromLink(link: string) {
   let u: URL
@@ -112,7 +121,7 @@ async function addFromLink(link: string) {
   try {
     const r = await add([url, ...list('tags').map((t) => '#' + t.replace(/\s+/g, '-')), ...list('collections').map((c) => '~' + c.replace(/\s+/g, '-'))].join(' '))
     if (r.status === 'invalid') toast('That link is not a web address', true)
-    else if (r.status === 'duplicate') toast('Already in your list')
+    else if (r.status === 'duplicate') toast(duplicateMessage(r))
     else if (r.status === 'added') toast(`Saved “${r.video.title}”`)
     else { toast('Saved. Add a title.'); send({ t: 'edit', id: r.video.id }) }
   } catch (e: any) { toast(e?.message ?? String(e), true) }
@@ -184,10 +193,15 @@ function fromChannel(s: Subscription, sv: SubVideo): Video {
 }
 
 // ── YouTube playlists and channels ────────────────────────────────────────
-async function addPlaylist(url: string): Promise<Collection> {
-  const key = apiKey(), d = await fetchPlaylist(key, url.trim()), now = Date.now(), byUrl = new Map(db.all('video').map((v) => [v.url, v]))
+async function addPlaylist(url: string): Promise<{ collection: Collection; existed: boolean }> {
+  const list = playlistId(url)
+  if (!list) throw new Error('That doesn’t look like a YouTube playlist link (it needs a ?list=… id)')
+  // The same playlist, however its link is written, is added once.
+  const added = db.all('collection').find((c) => c.sourceUrl && playlistId(c.sourceUrl) === list)
+  if (added) return { collection: added, existed: true }
+  const key = apiKey(), d = await fetchPlaylist(key, url.trim()), now = Date.now(), byKey = new Map(db.all('video').map((v) => [linkKey(v.url), v]))
   const newOnes: Video[] = [], ids = d.videos.map((x) => {
-    const u = watchUrl(x.videoId), have = byUrl.get(u) ?? newOnes.find((v) => v.url === u)
+    const u = watchUrl(x.videoId), have = byKey.get('yt:' + x.videoId) ?? newOnes.find((v) => v.url === u)
     if (have) return have.id
     const v = newVideo({ url: u, videoId: x.videoId, title: x.title, author: 'YouTube', thumbnail: x.thumbnail, tags: [], publishedAt: x.publishedAt }, now)
     newOnes.push(v)
@@ -195,7 +209,7 @@ async function addPlaylist(url: string): Promise<Collection> {
   })
   const c: Collection = { ...newCollection(d.title, now), videoIds: [...new Set(ids)], sourceUrl: url.trim() }
   commit([{ kind: 'video', put: newOnes }, { kind: 'collection', put: [c] }])
-  return c
+  return { collection: c, existed: false }
 }
 function mergeVideos(old: SubVideo[], got: { videoId: string; title: string; thumbnail: string | null; publishedAt: number }[], append: boolean) {
   const prev = new Map(old.map((v) => [v.videoId, v]))

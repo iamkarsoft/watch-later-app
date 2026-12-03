@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { allTags, cleanTag, tokenAt } from '../shared/library.ts'
+import { allTags, cleanTag, duplicateMessage, tokenAt } from '../shared/library.ts'
 import type { Collection } from '../shared/types.ts'
 import { call, createCollection, fail, patchVideo, renameCollection, setInCollection, toast, useStore } from './store.ts'
 import { Icon, Modal, Suggest } from './ui.tsx'
@@ -42,7 +42,7 @@ export function AddBar({ into, tag, panel }: { into?: string; tag?: string; pane
       const r = await call('add', tag ? `${text} #${tag}` : text, into)
       if (r.status === 'invalid') return toast('That doesn’t look like a link', { bad: true })
       setText('')
-      if (r.status === 'duplicate') toast(into ? 'Already saved. It’s in this collection now.' : 'Already in your list')
+      if (r.status === 'duplicate') toast(duplicateMessage(r))
       else if (r.status === 'added') toast(`Saved “${r.video.title}”`)
       else if (panel) { call('app.show', r.video.id).catch(fail); return }
       else { toast('Saved. Add a title.'); useStore.setState({ dialog: { t: 'edit', id: r.video.id } }) }
@@ -122,7 +122,7 @@ export function UrlDialog({ kind }: { kind: 'playlist' | 'channel' }) {
   async function save() {
     setBusy(true); setError('')
     try {
-      if (kind === 'playlist') { const c = await call('playlist.add', url); close(); useStore.setState({ view: { t: 'collection', id: c.id }, collSort: 'manual' }); toast(`Added “${c.name}” with ${c.videoIds.length} videos`) }
+      if (kind === 'playlist') { const { collection: c, existed } = await call('playlist.add', url); close(); useStore.setState({ view: { t: 'collection', id: c.id }, collSort: 'manual' }); toast(existed ? `Playlist already added: “${c.name}”` : `Added “${c.name}” with ${c.videoIds.length} videos`) }
       else { const s = await call('channel.add', url); close(); useStore.setState({ view: { t: 'channel', id: s.id } }); toast(`Following ${s.name}`) }
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }

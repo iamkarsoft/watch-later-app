@@ -46,6 +46,26 @@ export function videoKey(raw: string) {
   try { const u = new URL(raw); return u.origin + u.pathname.replace(/\/$/, '') } catch { return raw }
 }
 
+const TRACKING = /^(utm_.+|si|fbclid|gclid|igshid|mc_cid|mc_eid|ref_src|feature|pp)$/i
+/**
+ * What makes two saved links the same thing: the YouTube video, else the address
+ * without tracking parameters, the #fragment, "www." or a trailing slash.
+ * Unlike videoKey it keeps the other query parameters, so ?id=1 and ?id=2 stay apart.
+ */
+export function linkKey(raw: string) {
+  const id = extractVideoId(raw)
+  if (id) return 'yt:' + id
+  try {
+    const u = new URL(raw)
+    const q = [...u.searchParams].filter(([k]) => !TRACKING.test(k)).sort(([a], [b]) => a.localeCompare(b))
+    return `${u.hostname.replace(/^www\./, '').toLowerCase()}${u.pathname.replace(/\/+$/, '')}${q.length ? '?' + new URLSearchParams(q) : ''}`
+  } catch { return raw }
+}
+/** The ?list= id of a YouTube playlist link. */
+export function playlistId(raw: string): string | null {
+  try { return isYouTube(raw.trim()) ? new URL(raw.trim()).searchParams.get('list') : null } catch { return null }
+}
+
 export function newVideo(x: Pick<Video, 'url' | 'videoId' | 'title' | 'author' | 'thumbnail' | 'tags'> & { publishedAt?: number | null }, now = Date.now()): Video {
   return { id: uid(), addedAt: now, updatedAt: now, watched: false, watchedAt: null, toKeep: false, inProgress: false, ...x }
 }
@@ -186,9 +206,9 @@ export function mergeLibrary(lib: Library, tombs: Tombs, inc: { videos: Video[];
   // Two Macs can save the same link under different ids; the newest edit wins and the other id points at it.
   const byUrl = new Map<string, Video>(), alias = new Map<string, string>()
   for (const v of byId.values()) {
-    const c = byUrl.get(v.url)
-    if (!c) byUrl.set(v.url, v)
-    else if (v.updatedAt > c.updatedAt) { byUrl.set(v.url, v); alias.set(c.id, v.id) }
+    const k = linkKey(v.url), c = byUrl.get(k)
+    if (!c) byUrl.set(k, v)
+    else if (v.updatedAt > c.updatedAt) { byUrl.set(k, v); alias.set(c.id, v.id) }
     else alias.set(v.id, c.id)
   }
   const videos = [...byUrl.values()].sort((a, b) => b.addedAt - a.addedAt), ids = new Set(videos.map((v) => v.id))
@@ -225,3 +245,9 @@ export function tokenAt(text: string, cursor: number): { kind: '#' | '~'; start:
 }
 
 export const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
+
+/** What to say when a link that is already saved is added again. */
+export function duplicateMessage(r: { video: Video; filed: string[]; tagged: boolean }) {
+  const also = [...(r.filed.length ? [`Added to ${r.filed.join(', ')}`] : []), ...(r.tagged ? ['New tags added'] : [])]
+  return `Video already added: “${r.video.title || r.video.url}”${also.length ? `. ${also.join('. ')}.` : ''}`
+}

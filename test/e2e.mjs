@@ -94,7 +94,10 @@ try {
   await w.getByLabel('Add a link').type('~wee'); await w.locator('.suggest button', { hasText: 'Weekend-Course' }).click(); await w.getByLabel('Add a link').press('Enter'); await row('Video two').waitFor()
   assert.deepEqual((await lib()).collections[0].videoIds.length, 2, '~weekend-course joins the existing collection')
   await add(page('three')); await add(page('four'))
-  await add(page('one')); await toastSays('Already in your list')
+  let count = (await lib()).videos.length
+  await add(page('one')); await toastSays('Video already added: “Video one”'); await w.locator('.toast').waitFor({ state: 'detached' })
+  await add(`${page('one')}/?utm_source=mail#top #later`); await toastSays('Video already added: “Video one”. New tags added.')
+  assert.equal((await lib()).videos.length, count, 'the same link, written differently, is not saved twice'); assert.deepEqual((await byTitle('Video one')).tags, ['movie', 'later'])
   await add('not a link'); await toastSays('doesn’t look like a link'); await w.getByLabel('Add a link').fill('')
 
   step('no title: edit dialog')
@@ -131,6 +134,9 @@ try {
   await menu('settings'); await w.getByRole('tab', { name: 'YouTube' }).click(); await w.getByLabel(/API key/).fill('test-key'); await w.getByRole('button', { name: 'Save' }).first().click(); await toastSays('API key saved'); await w.getByRole('button', { name: 'Done' }).click()
   await w.getByLabel('Add playlist').click(); await w.getByLabel('Playlist link').fill('https://www.youtube.com/playlist?list=PL1'); await w.getByRole('dialog').getByRole('button', { name: 'Add Playlist' }).click(); await toastSays('Added “Laravel Course” with 3 videos')
   assert.equal(await order(), 'Lesson 1|Lesson 2|Lesson 3'); assert.equal(await w.locator('.grip').count(), 0, 'playlists keep their order')
+  count = (await lib()).videos.length
+  await nav('All Videos').click(); await w.getByLabel('Add playlist').click(); await w.getByLabel('Playlist link').fill('https://youtu.be/p1?list=PL1&si=abc'); await w.getByRole('dialog').getByRole('button', { name: 'Add Playlist' }).click(); await toastSays('Playlist already added: “Laravel Course”')
+  assert.equal((await lib()).collections.filter((c) => c.sourceUrl).length, 1, 'a playlist is added once'); assert.equal((await lib()).videos.length, count); await row('Lesson 1').waitFor()
   await nav('All Videos').click(); await w.getByText('Lesson 1').waitFor({ state: 'detached' })
   await w.getByLabel('Follow channel').click(); await w.getByLabel('Channel link').fill('youtube.com/@chan'); await w.getByRole('dialog').getByRole('button', { name: 'Follow', exact: true }).click(); await toastSays('Following Chan Channel')
   assert.equal(await order(), 'Upload s1|Upload s2|Upload s3'); await w.getByRole('button', { name: 'Load More' }).click(); await row('Upload s5').waitFor(); await w.getByRole('button', { name: 'Load More' }).waitFor({ state: 'detached' })
@@ -155,6 +161,9 @@ try {
   step('watchlater:// links')
   await app.evaluate(({ app }, u) => app.emit('open-url', { preventDefault() {} }, `watchlater://add?url=${encodeURIComponent(u)}&tags=from%20raycast&collections=Tonight`), page('six'))
   await toastSays('Saved “Video six”'); v = await byTitle('Video six'); assert.deepEqual(v.tags, ['from-raycast']); assert.ok((await lib()).collections.find((c) => c.name === 'Tonight').videoIds.includes(v.id))
+  count = (await lib()).videos.length
+  await app.evaluate(({ app }, u) => app.emit('open-url', { preventDefault() {} }, `watchlater://add?url=${encodeURIComponent(u)}`), page('six') + '/')
+  await toastSays('Video already added: “Video six”'); assert.equal((await lib()).videos.length, count)
 
   step('menu bar panel: copied link, #tag ~collection, closes after saving')
   const panelVisible = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('#panel')).isVisible())

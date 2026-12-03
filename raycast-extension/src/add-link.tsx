@@ -61,5 +61,5 @@ export default async function Command(props: LaunchProps<{ arguments: Arguments 
   if (collections.length > 0) params.set("collections", collections.join(","));
 
   const ok = await openInWatchLater(`watchlater://add?${params.toString()}`);
-  await showHUD(ok ? "Added to Watch Later" : "Couldn't reach Watch Later — is it installed?");
+  await showHUD(ok ? "Sent to Watch Later" : "Couldn't reach Watch Later — is it installed?");
 }
